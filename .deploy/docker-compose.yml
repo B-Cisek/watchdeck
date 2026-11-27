@@ -7,7 +7,10 @@ services:
     app:
         <<: *app
         container_name: watchdeck
-        networks: [traefik, db]
+        networks: [traefik, db, internal]
+        depends_on:
+            redis:
+                condition: service_healthy
         healthcheck:
             test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8080/health"]
             interval: 30s
@@ -28,14 +31,33 @@ services:
     worker:
         <<: *app
         container_name: watchdeck-worker
-        networks: [db]
-        command: ["php", "bin/console", "messenger:consume", "scheduler_default", "--time-limit=3600", "--memory-limit=128M"]
+        networks: [db, internal]
+        depends_on:
+            redis:
+                condition: service_healthy
+        command: ["php", "bin/console", "messenger:consume", "scheduler_default", "async", "--time-limit=3600", "--memory-limit=128M"]
         stop_signal: SIGTERM
         stop_grace_period: 30s
         # The base image's HEALTHCHECK curls nginx, which does not run here. If the
         # consumer (PID 1) dies the container exits and the restart policy brings it back.
         healthcheck:
             disable: true
+
+    redis:
+        image: redis:8.2-alpine
+        container_name: watchdeck-redis
+        restart: unless-stopped
+        # Used as a message queue: persist to disk and fail writes instead of evicting messages.
+        # No published port and no password: reachable only from the internal network.
+        command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+        networks: [internal]
+        volumes:
+            - redis_data:/data
+        healthcheck:
+            test: ["CMD", "redis-cli", "ping"]
+            interval: 10s
+            timeout: 5s
+            retries: 5
 
 networks:
     traefik:
@@ -44,3 +66,8 @@ networks:
     db:
         name: db
         external: true
+    internal:
+        internal: true
+
+volumes:
+    redis_data:
