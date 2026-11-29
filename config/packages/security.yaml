@@ -30,6 +30,7 @@ security:
                 check_path: api_login
                 username_path: email
                 password_path: password
+                failure_handler: App\Authentication\Security\JsonLoginFailureHandler
             logout:
                 path: api_logout
             remember_me:

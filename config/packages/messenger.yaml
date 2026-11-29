@@ -4,12 +4,12 @@ framework:
         buses:
             command.sync.bus:
                 middleware:
-                    - doctrine_ping_connection
+                    - validation
                     - doctrine_close_connection
                     - doctrine_transaction
             command.async.bus:
                 middleware:
-                    - doctrine_ping_connection
+                    - validation
                     - doctrine_close_connection
                     - doctrine_transaction
         serializer:

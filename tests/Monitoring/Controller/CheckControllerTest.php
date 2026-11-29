@@ -120,9 +120,9 @@ final class CheckControllerTest extends ApiTestCase
         ]);
 
         self::assertResponseStatusCodeSame(422);
-        $violations = $this->json()['violations'];
-        self::assertSame([$propertyPath], array_column($violations, 'propertyPath'));
-        self::assertNotSame('', $violations[0]['title']);
+        $errors = $this->json()['errors'];
+        self::assertSame([$propertyPath], array_keys($errors));
+        self::assertNotSame('', $errors[$propertyPath][0]);
         self::assertSame(0, $this->entityManager->getRepository(Check::class)->count());
     }
 
@@ -234,7 +234,7 @@ final class CheckControllerTest extends ApiTestCase
         $this->update($check, ['name' => 'home', 'type' => 'tcp', 'config' => ['host' => 'shop-db']]);
 
         self::assertResponseStatusCodeSame(422);
-        self::assertSame(['config.port'], array_column($this->json()['violations'], 'propertyPath'));
+        self::assertSame(['config.port'], array_keys($this->json()['errors']));
         $this->entityManager->clear();
         self::assertSame(CheckType::HTTP, $this->entityManager->find(Check::class, $check->getId())?->getType());
     }

@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace App\Catalog\Dto;
+namespace App\Catalog\Controller\Response;
 
 use App\Catalog\Entity\Service;
 use Symfony\Component\Uid\Uuid;

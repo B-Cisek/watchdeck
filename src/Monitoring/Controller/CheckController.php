@@ -5,28 +5,36 @@ declare(strict_types=1);
 namespace App\Monitoring\Controller;
 
 use App\Catalog\Entity\Service;
-use App\Monitoring\CheckWriter;
-use App\Monitoring\Dto\CheckRequest;
-use App\Monitoring\Dto\CheckResponse;
+use App\Monitoring\Command\CreateCheck;
+use App\Monitoring\Command\DeleteCheck;
+use App\Monitoring\Command\UpdateCheck;
+use App\Monitoring\Controller\Request\CheckRequest;
+use App\Monitoring\Controller\Response\CheckResponse;
 use App\Monitoring\Entity\Check;
 use App\Monitoring\Repository\CheckRepository;
-use Doctrine\ORM\EntityManagerInterface;
+use App\Shared\Bus\Sync\CommandBus;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Routing\Requirement\Requirement;
+use Symfony\Component\Uid\Uuid;
 
 #[Route('/api', name: 'api_checks_', format: 'json')]
 final class CheckController extends AbstractController
 {
+    public function __construct(
+        private readonly CommandBus $commandBus,
+        private readonly CheckRepository $checks,
+    ) {}
+
     #[Route('/checks', name: 'list', methods: ['GET'])]
-    public function list(CheckRepository $checks): JsonResponse
+    public function list(): JsonResponse
     {
         return $this->json(array_map(
             CheckResponse::fromEntity(...),
-            $checks->findBy([], ['name' => 'ASC', 'id' => 'ASC']),
+            $this->checks->findBy([], ['name' => 'ASC', 'id' => 'ASC']),
         ));
     }
 
@@ -35,9 +43,21 @@ final class CheckController extends AbstractController
         Service $service,
         #[MapRequestPayload(acceptFormat: 'json')]
         CheckRequest $request,
-        CheckWriter $writer,
     ): JsonResponse {
-        return $this->json(CheckResponse::fromEntity($writer->create($service, $request)), Response::HTTP_CREATED);
+        $id = Uuid::v7();
+
+        $this->commandBus->dispatch(new CreateCheck(
+            id: $id,
+            serviceId: $service->getId(),
+            name: $request->name,
+            type: $request->type,
+            config: $request->config,
+            intervalSeconds: $request->intervalSeconds,
+            timeoutSeconds: $request->timeoutSeconds,
+            enabled: $request->enabled,
+        ));
+
+        return $this->json(CheckResponse::fromEntity($this->checks->find($id)), Response::HTTP_CREATED);
     }
 
     #[Route('/checks/{id:check}', name: 'update', requirements: ['id' => Requirement::UUID], methods: ['PUT'])]
@@ -45,17 +65,24 @@ final class CheckController extends AbstractController
         Check $check,
         #[MapRequestPayload(acceptFormat: 'json')]
         CheckRequest $request,
-        CheckWriter $writer,
     ): JsonResponse {
-        return $this->json(CheckResponse::fromEntity($writer->update($check, $request)));
+        $this->commandBus->dispatch(new UpdateCheck(
+            id: $check->getId(),
+            name: $request->name,
+            type: $request->type,
+            config: $request->config,
+            intervalSeconds: $request->intervalSeconds,
+            timeoutSeconds: $request->timeoutSeconds,
+            enabled: $request->enabled,
+        ));
+
+        return $this->json(CheckResponse::fromEntity($check));
     }
 
-    /** Its results go with it (ON DELETE CASCADE). */
     #[Route('/checks/{id:check}', name: 'delete', requirements: ['id' => Requirement::UUID], methods: ['DELETE'])]
-    public function delete(Check $check, EntityManagerInterface $entityManager): Response
+    public function delete(Check $check): Response
     {
-        $entityManager->remove($check);
-        $entityManager->flush();
+        $this->commandBus->dispatch(new DeleteCheck($check->getId()));
 
         return new Response(status: Response::HTTP_NO_CONTENT);
     }

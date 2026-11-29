@@ -93,7 +93,23 @@ final class AuthControllerTest extends WebTestCase
         $this->login(password: 'wrong');
 
         self::assertResponseStatusCodeSame(401);
-        self::assertSame('Invalid credentials.', $this->json()['error']);
+        self::assertSame('Invalid credentials.', $this->json()['message']);
+    }
+
+    public function test_too_many_failed_logins_return429(): void
+    {
+        $this->createUser();
+
+        // login_throttling allows 5 attempts a minute, the 6th is refused before the password is checked.
+        for ($attempt = 1; $attempt <= 5; ++$attempt) {
+            $this->login(password: 'wrong');
+            self::assertResponseStatusCodeSame(401);
+        }
+
+        $this->login();
+
+        self::assertResponseStatusCodeSame(429);
+        self::assertStringStartsWith('Too many failed login attempts', $this->json()['message']);
     }
 
     public function test_remember_me_restores_session(): void

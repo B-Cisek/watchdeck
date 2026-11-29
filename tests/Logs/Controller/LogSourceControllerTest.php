@@ -140,7 +140,7 @@ final class LogSourceControllerTest extends ApiTestCase
         $this->client->jsonRequest('POST', "/api/services/{$service->getId()->toRfc4122()}/log-sources", ['containerName' => $containerName]);
 
         self::assertResponseStatusCodeSame(422);
-        self::assertSame('containerName', $this->json()['violations'][0]['propertyPath']);
+        self::assertSame(['containerName'], array_keys($this->json()['errors']));
         self::assertSame(0, $this->entityManager->getRepository(LogSource::class)->count());
     }
 

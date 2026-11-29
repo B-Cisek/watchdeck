@@ -79,7 +79,7 @@ final class ServiceControllerTest extends ApiTestCase
         $this->client->jsonRequest('POST', '/api/services', $body);
 
         self::assertResponseStatusCodeSame(422);
-        self::assertSame($propertyPath, $this->json()['violations'][0]['propertyPath']);
+        self::assertSame([$propertyPath], array_keys($this->json()['errors']));
         self::assertSame(0, $this->entityManager->getRepository(Service::class)->count());
     }
 
@@ -108,10 +108,7 @@ final class ServiceControllerTest extends ApiTestCase
         $this->client->jsonRequest('POST', '/api/services', ['name' => 'shop', 'groupId' => $groupId]);
 
         self::assertResponseStatusCodeSame(422);
-        self::assertSame(
-            [['groupId', $message]],
-            array_map(static fn (array $v) => [$v['propertyPath'], $v['title']], $this->json()['violations']),
-        );
+        self::assertSame(['groupId' => [$message]], $this->json()['errors']);
     }
 
     public function test_lists_services_by_name_with_their_group(): void
@@ -219,7 +216,7 @@ final class ServiceControllerTest extends ApiTestCase
         $this->client->jsonRequest('PATCH', '/api/services/'.$shop->getId()->toRfc4122(), $body);
 
         self::assertResponseStatusCodeSame(422);
-        self::assertSame('name', $this->json()['violations'][0]['propertyPath']);
+        self::assertSame(['name'], array_keys($this->json()['errors']));
         $this->entityManager->clear();
         self::assertSame('shop', $this->entityManager->find(Service::class, $shop->getId())?->getName());
     }

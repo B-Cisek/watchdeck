@@ -12,6 +12,8 @@ use Symfony\Component\Security\Core\User\PasswordAuthenticatedUserInterface;
 use Symfony\Component\Security\Core\User\UserInterface;
 use Symfony\Component\Uid\Uuid;
 
+use function Symfony\Component\String\u;
+
 #[ORM\Entity(repositoryClass: UserRepository::class)]
 #[ORM\Table(name: '`users`')]
 #[ORM\UniqueConstraint(name: 'UNIQ_IDENTIFIER_EMAIL', fields: ['email'])]
@@ -32,6 +34,7 @@ class User implements UserInterface, PasswordAuthenticatedUserInterface
         private array $roles = []
     ) {
         $this->createdAt = new \DateTimeImmutable();
+        $this->email = self::normalizeEmail($email);
     }
 
     /**
@@ -79,7 +82,7 @@ class User implements UserInterface, PasswordAuthenticatedUserInterface
 
     public function changeEmail(string $email): self
     {
-        $this->email = $email;
+        $this->email = self::normalizeEmail($email);
 
         return $this;
     }
@@ -107,5 +110,15 @@ class User implements UserInterface, PasswordAuthenticatedUserInterface
     public function getPassword(): ?string
     {
         return $this->password;
+    }
+
+    public static function normalizeEmail(string $email): string
+    {
+        return u($email)
+            ->trim()
+            ->lower()
+            ->ascii()
+            ->toString()
+        ;
     }
 }

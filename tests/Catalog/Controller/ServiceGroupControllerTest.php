@@ -54,7 +54,7 @@ final class ServiceGroupControllerTest extends ApiTestCase
         $this->client->jsonRequest('POST', '/api/service-groups', $body);
 
         self::assertResponseStatusCodeSame(422);
-        self::assertSame('name', $this->json()['violations'][0]['propertyPath']);
+        self::assertSame(['name'], array_keys($this->json()['errors']));
         self::assertSame(0, $this->entityManager->getRepository(ServiceGroup::class)->count());
     }
 
@@ -141,7 +141,7 @@ final class ServiceGroupControllerTest extends ApiTestCase
         $this->client->jsonRequest('PUT', '/api/service-groups/'.$group->getId()->toRfc4122(), $body);
 
         self::assertResponseStatusCodeSame(422);
-        self::assertSame('name', $this->json()['violations'][0]['propertyPath']);
+        self::assertSame(['name'], array_keys($this->json()['errors']));
         $this->entityManager->clear();
         self::assertSame('production', $this->entityManager->find(ServiceGroup::class, $group->getId())?->getName());
     }

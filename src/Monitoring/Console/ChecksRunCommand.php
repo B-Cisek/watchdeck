@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace App\Monitoring\Command;
+namespace App\Monitoring\Console;
 
 use App\Monitoring\CheckExecutor;
 use App\Monitoring\Repository\CheckRepository;

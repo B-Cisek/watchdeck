@@ -160,6 +160,14 @@ final class IngestLogsControllerTest extends ApiTestCase
         self::assertCount(0, $this->lines());
     }
 
+    public function test_rejects_batch_with_malformed_token(): void
+    {
+        $this->sendWith('forged', self::event('forged'));
+
+        self::assertResponseStatusCodeSame(401);
+        self::assertCount(0, $this->lines());
+    }
+
     public function test_token_writes_to_its_own_source_only(): void
     {
         $other = new LogSource(Uuid::v7(), $this->source->getService(), 'shop-db', IngestToken::generate()->hash());

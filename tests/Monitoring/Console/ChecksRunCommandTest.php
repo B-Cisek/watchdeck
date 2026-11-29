@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace App\Tests\Monitoring\Command;
+namespace App\Tests\Monitoring\Console;
 
 use App\Monitoring\Entity\Check;
 use App\Monitoring\Entity\CheckResult;

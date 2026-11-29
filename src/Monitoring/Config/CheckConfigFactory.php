@@ -21,7 +21,7 @@ final readonly class CheckConfigFactory
     public function create(CheckType $type, array $data): object
     {
         $config = $this->denormalizer->denormalize($data, $type->configClass(), context: [
-            AbstractNormalizer::ALLOW_EXTRA_ATTRIBUTES => false, // wyłapuje literówki w polach
+            AbstractNormalizer::ALLOW_EXTRA_ATTRIBUTES => false,
         ]);
 
         $violations = $this->validator->validate($config);

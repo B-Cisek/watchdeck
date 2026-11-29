@@ -13,8 +13,6 @@ use Symfony\Component\Security\Core\User\PasswordAuthenticatedUserInterface;
 use Symfony\Component\Security\Core\User\PasswordUpgraderInterface;
 use Symfony\Component\Security\Core\User\UserInterface;
 
-use function Symfony\Component\String\u;
-
 /**
  * @extends ServiceEntityRepository<User>
  */
@@ -27,7 +25,7 @@ class UserRepository extends ServiceEntityRepository implements PasswordUpgrader
 
     public function loadUserByIdentifier(string $identifier): ?UserInterface
     {
-        $email = u($identifier)->trim()->lower()->ascii()->toString();
+        $email = User::normalizeEmail($identifier);
 
         return $this->findOneBy(['email' => $email]);
     }

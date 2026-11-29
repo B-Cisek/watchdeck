@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace App\Monitoring\Dto;
+namespace App\Monitoring\Controller\Response;
 
 use App\Monitoring\Entity\Check;
 use App\Monitoring\Enum\CheckStatus;
