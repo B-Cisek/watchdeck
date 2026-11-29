@@ -12,6 +12,7 @@ use App\Monitoring\Runner\CheckOutcome;
 use App\Tests\ApiTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\TestWith;
+use Symfony\Component\Clock\Test\ClockSensitiveTrait;
 use Symfony\Component\Uid\Uuid;
 
 /**
@@ -21,12 +22,15 @@ use Symfony\Component\Uid\Uuid;
  */
 final class CheckControllerTest extends ApiTestCase
 {
+    use ClockSensitiveTrait;
+
     private const string UNKNOWN_ID = '01935e5c-0000-7000-8000-000000000000';
 
     #[TestWith(['GET', '/api/checks'])]
     #[TestWith(['POST', '/api/services/'.self::UNKNOWN_ID.'/checks'])]
     #[TestWith(['PUT', '/api/checks/'.self::UNKNOWN_ID])]
     #[TestWith(['DELETE', '/api/checks/'.self::UNKNOWN_ID])]
+    #[TestWith(['GET', '/api/checks/'.self::UNKNOWN_ID.'/stats'])]
     public function test_requires_authentication(string $method, string $url): void
     {
         $this->client->jsonRequest($method, $url);
@@ -326,6 +330,67 @@ final class CheckControllerTest extends ApiTestCase
             new \DateTimeImmutable('2026-11-25 10:00:00 UTC'),
             new \DateTimeImmutable($checks[1]['lastCheckedAt']),
         );
+    }
+
+    public function test_stats_default_to_the_last_24_hours(): void
+    {
+        $this->logIn();
+        self::mockTime(new \DateTimeImmutable('2026-11-29 12:10:00'));
+        $check = $this->persistCheck();
+        $this->persist(
+            CheckResult::fromOutcome($check, new CheckOutcome(true, 120), new \DateTimeImmutable('2026-11-29 12:01:00')),
+            CheckResult::fromOutcome($check, new CheckOutcome(false, 5000, 'timeout'), new \DateTimeImmutable('2026-11-29 12:02:00')),
+        );
+
+        $this->client->request('GET', "/api/checks/{$check->getId()->toRfc4122()}/stats");
+
+        self::assertResponseIsSuccessful();
+        $stats = $this->json();
+        self::assertSame('24h', $stats['range']);
+        self::assertSame(1800, $stats['bucketSeconds']);
+        self::assertSame(2, $stats['total']);
+        self::assertSame(1, $stats['ok']);
+        self::assertEquals(0.5, $stats['uptime']);
+        self::assertSame(120, $stats['avgMs']);
+        self::assertCount(48, $stats['buckets']);
+        self::assertSame(['total' => 0, 'ok' => 0, 'uptime' => null, 'avgMs' => null, 'p95Ms' => null], array_diff_key($stats['buckets'][0], ['from' => true]));
+        self::assertEquals(new \DateTimeImmutable('2026-11-29 12:00:00'), new \DateTimeImmutable($stats['buckets'][47]['from']));
+        self::assertSame(['total' => 2, 'ok' => 1, 'uptime' => 0.5, 'avgMs' => 120, 'p95Ms' => 120], array_diff_key($stats['buckets'][47], ['from' => true]));
+    }
+
+    #[TestWith(['7d', 42])]
+    #[TestWith(['30d', 30])]
+    #[TestWith(['90d', 90])]
+    public function test_stats_for_a_chosen_range(string $range, int $buckets): void
+    {
+        $this->logIn();
+        $check = $this->persistCheck();
+
+        $this->client->request('GET', "/api/checks/{$check->getId()->toRfc4122()}/stats?range={$range}");
+
+        self::assertResponseIsSuccessful();
+        self::assertSame($range, $this->json()['range']);
+        self::assertCount($buckets, $this->json()['buckets']);
+    }
+
+    public function test_stats_reject_an_unknown_range(): void
+    {
+        $this->logIn();
+        $check = $this->persistCheck();
+
+        $this->client->request('GET', "/api/checks/{$check->getId()->toRfc4122()}/stats?range=1y");
+
+        self::assertResponseStatusCodeSame(422);
+        self::assertArrayHasKey('range', $this->json()['errors']);
+    }
+
+    public function test_stats_of_unknown_check_are_not_found(): void
+    {
+        $this->logIn();
+
+        $this->client->request('GET', '/api/checks/'.self::UNKNOWN_ID.'/stats');
+
+        self::assertResponseStatusCodeSame(404);
     }
 
     private function service(): Service
