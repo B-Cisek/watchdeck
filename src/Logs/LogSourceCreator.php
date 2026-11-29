@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Logs;
 
 use App\Catalog\Entity\Service;
-use App\Logs\Dto\AddLogSourceRequest;
+use App\Logs\Controller\Request\AddLogSourceRequest;
 use App\Logs\Entity\LogSource;
 use App\Logs\Security\IngestToken;
 use Doctrine\ORM\EntityManagerInterface;

@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace App\Logs\Dto;
+namespace App\Logs\Controller\Response;
 
 use App\Logs\Entity\LogLine;
 use App\Logs\Enum\LogStream;

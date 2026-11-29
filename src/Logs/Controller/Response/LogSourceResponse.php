@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace App\Logs\Dto;
+namespace App\Logs\Controller\Response;
 
 use App\Logs\Entity\LogSource;
 use Symfony\Component\Uid\Uuid;

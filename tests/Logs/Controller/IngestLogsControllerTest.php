@@ -8,8 +8,13 @@ use App\Catalog\Entity\Service;
 use App\Logs\Entity\LogLine;
 use App\Logs\Entity\LogSource;
 use App\Logs\Enum\LogStream;
+use App\Logs\LogTopic;
 use App\Logs\Security\IngestToken;
 use App\Tests\ApiTestCase;
+use Symfony\Component\Mercure\Update;
+use Symfony\Component\Messenger\Envelope;
+use Symfony\Component\Messenger\Transport\InMemory\InMemoryTransport;
+use Symfony\Component\Messenger\Transport\Serialization\SerializerInterface;
 use Symfony\Component\Uid\Uuid;
 
 /**
@@ -181,6 +186,76 @@ final class IngestLogsControllerTest extends ApiTestCase
         self::assertSame($this->source->getId()->toRfc4122(), $lines[0]->getLogSource()->getId()->toRfc4122());
     }
 
+    public function test_publishes_the_stored_lines_to_the_mercure_topic_of_the_source(): void
+    {
+        $this->send(
+            self::event('GET / 200', timestamp: '2026-11-26T10:00:00.123456789Z'),
+            self::event('PHP Warning: x', stream: 'stderr', timestamp: '2026-11-26T10:00:01Z'),
+        );
+
+        $updates = $this->publishedUpdates();
+        self::assertCount(1, $updates, 'One update per batch, not per line.');
+        self::assertSame([LogTopic::of($this->source)], $updates[0]->getTopics());
+        self::assertTrue($updates[0]->isPrivate());
+
+        $lines = json_decode($updates[0]->getData(), true, flags: \JSON_THROW_ON_ERROR);
+        $stored = $this->lines();
+        // The same shape the logs endpoint returns, so the browser merges both by id.
+        self::assertSame([
+            [
+                'id' => $stored[0]->getId(),
+                'sourceId' => $this->source->getId()->toRfc4122(),
+                'container' => 'shop',
+                'loggedAt' => '2026-11-26T10:00:00+00:00',
+                'stream' => 'stdout',
+                'message' => 'GET / 200',
+            ],
+            [
+                'id' => $stored[1]->getId(),
+                'sourceId' => $this->source->getId()->toRfc4122(),
+                'container' => 'shop',
+                'loggedAt' => '2026-11-26T10:00:01+00:00',
+                'stream' => 'stderr',
+                'message' => 'PHP Warning: x',
+            ],
+        ], $lines);
+    }
+
+    public function test_publishes_only_the_lines_not_stored_before(): void
+    {
+        // The in-memory transport is reset with the services on every request, so each batch is checked on its own.
+        $this->send(self::event('one'));
+        $this->send(self::event('one'), self::event('two', timestamp: '2026-11-26T10:00:01Z'));
+        $updates = $this->publishedUpdates();
+        self::assertCount(1, $updates);
+        self::assertSame(['two'], array_column(json_decode($updates[0]->getData(), true, flags: \JSON_THROW_ON_ERROR), 'message'));
+
+        $this->send(self::event('one'), self::event('two', timestamp: '2026-11-26T10:00:01Z'));
+        self::assertSame([], $this->publishedUpdates(), 'A batch sent again in full publishes nothing.');
+    }
+
+    public function test_publishes_nothing_when_nothing_is_stored(): void
+    {
+        $this->send(self::event('not mine', container: 'shop-db'));
+
+        self::assertSame([], $this->publishedUpdates());
+    }
+
+    public function test_the_update_survives_the_queue(): void
+    {
+        $this->send(self::event('hello'));
+        $update = $this->publishedUpdates()[0];
+
+        /** @var SerializerInterface $serializer */
+        $serializer = self::getContainer()->get('messenger.transport.symfony_serializer');
+        $decoded = $serializer->decode($serializer->encode(new Envelope($update)))->getMessage();
+
+        self::assertInstanceOf(Update::class, $decoded);
+        self::assertSame($update->getTopics(), $decoded->getTopics());
+        self::assertSame($update->getData(), $decoded->getData());
+        self::assertTrue($decoded->isPrivate());
+    }
+
     private static function event(
         string $message,
         string $stream = 'stdout',
@@ -207,6 +282,18 @@ final class IngestLogsControllerTest extends ApiTestCase
             'CONTENT_TYPE' => 'application/x-ndjson',
             'HTTP_AUTHORIZATION' => 'Bearer '.$token,
         ], content: implode("\n", $lines));
+    }
+
+    /** @return list<Update> */
+    private function publishedUpdates(): array
+    {
+        /** @var InMemoryTransport $transport */
+        $transport = self::getContainer()->get('messenger.transport.async');
+
+        return array_values(array_filter(
+            array_map(static fn (Envelope $e) => $e->getMessage(), $transport->getSent()),
+            static fn (object $m) => $m instanceof Update,
+        ));
     }
 
     /** @return list<LogLine> */

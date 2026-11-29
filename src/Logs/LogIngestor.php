@@ -4,12 +4,18 @@ declare(strict_types=1);
 
 namespace App\Logs;
 
+use App\Logs\Controller\Response\LogLineResponse;
 use App\Logs\Entity\LogSource;
+use App\Logs\Enum\LogStream;
 use App\Logs\Repository\LogLineRepository;
 use App\Logs\Repository\LogSourceRepository;
 use App\Logs\Vector\VectorLogEvent;
 use Doctrine\DBAL\Connection;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\Mercure\Update;
+use Symfony\Component\Messenger\Exception\ExceptionInterface as MessengerException;
+use Symfony\Component\Messenger\MessageBusInterface;
+use Symfony\Component\Serializer\SerializerInterface;
 
 final readonly class LogIngestor
 {
@@ -18,10 +24,13 @@ final readonly class LogIngestor
         private LogLineRepository $logLines,
         private LogSourceRepository $logSources,
         private LoggerInterface $logger,
+        private MessageBusInterface $commandAsyncBus,
+        private SerializerInterface $serializer,
     ) {}
 
     /**
      * Stores the whole batch or nothing, so a retried batch is never half there.
+     * Then publishes the lines stored, so a retried batch is not shown twice either.
      *
      * @param list<VectorLogEvent> $events
      *
@@ -30,6 +39,7 @@ final readonly class LogIngestor
     public function ingest(LogSource $source, array $events): int
     {
         $rows = [];
+        $loggedAts = [];
         $lastLogAt = null;
 
         foreach ($events as $event) {
@@ -48,6 +58,8 @@ final readonly class LogIngestor
                 $lastLogAt = $loggedAt;
             }
 
+            $hash = $this->hash($source, $event);
+            $loggedAts[$hash] = $loggedAt;
             $rows[] = [
                 'log_source_id' => $source->getId()->toRfc4122(),
                 'docker_id' => $event->containerId,
@@ -55,7 +67,7 @@ final readonly class LogIngestor
                 'stream' => $event->stream,
                 // PostgreSQL rejects the NUL byte in text columns.
                 'message' => str_replace("\0", '', $event->message),
-                'event_hash' => $this->hash($source, $event),
+                'event_hash' => $hash,
             ];
         }
 
@@ -63,12 +75,58 @@ final readonly class LogIngestor
             return 0;
         }
 
-        return $this->connection->transactional(function () use ($source, $rows, $lastLogAt): int {
+        $inserted = $this->connection->transactional(function () use ($source, $rows, $lastLogAt): array {
             $inserted = $this->logLines->insertIgnoringDuplicates($rows);
             $this->logSources->touchLastLogAt($source, $lastLogAt);
 
             return $inserted;
         });
+
+        // After the commit: a rolled back batch must not show up in the browser.
+        $this->publish($source, $rows, $loggedAts, $inserted);
+
+        return \count($inserted);
+    }
+
+    /**
+     * Through the queue, so a slow or stopped hub never fails the batch and makes Vector send it again.
+     *
+     * @param list<array{log_source_id: string, docker_id: string, logged_at: string, stream: string, message: string, event_hash: string}> $rows
+     * @param array<string, \DateTimeImmutable>                                                                                             $loggedAts by event_hash
+     * @param array<string, int>                                                                                                            $inserted  ids by event_hash
+     */
+    private function publish(LogSource $source, array $rows, array $loggedAts, array $inserted): void
+    {
+        $lines = [];
+        foreach ($rows as $row) {
+            $id = $inserted[$row['event_hash']] ?? null;
+            if ($id === null) {
+                continue;
+            }
+
+            $lines[] = new LogLineResponse(
+                $id,
+                $source->getId(),
+                $source->getContainerName(),
+                $loggedAts[$row['event_hash']],
+                LogStream::from($row['stream']),
+                $row['message'],
+            );
+        }
+
+        if ($lines === []) {
+            return;
+        }
+
+        try {
+            $this->commandAsyncBus->dispatch(new Update(LogTopic::of($source), $this->serializer->serialize($lines, 'json'), private: true));
+        } catch (MessengerException $e) {
+            // The lines are stored; the browser gets them on its next fetch.
+            $this->logger->error('Could not queue the live update of log source {source}', [
+                'source' => $source->getId()->toRfc4122(),
+                'exception' => $e,
+            ]);
+        }
     }
 
     /** From the raw timestamp: two lines in the same microsecond still differ in nanoseconds. */

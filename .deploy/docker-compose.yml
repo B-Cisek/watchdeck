@@ -59,6 +59,34 @@ services:
             timeout: 5s
             retries: 5
 
+    mercure:
+        image: dunglas/mercure:v1.1.6
+        container_name: watchdeck-mercure
+        restart: unless-stopped
+        environment:
+            # TLS ends at Traefik; the hub serves plain HTTP inside.
+            SERVER_NAME: ':80'
+            MERCURE_PUBLISHER_JWT_KEY: ${MERCURE_JWT_SECRET:?set MERCURE_JWT_SECRET in .env}
+            MERCURE_SUBSCRIBER_JWT_KEY: ${MERCURE_JWT_SECRET}
+            MERCURE_TRUSTED_ISSUERS: ${MERCURE_JWT_ISSUER:?set MERCURE_JWT_ISSUER in .env}
+            # No "playground": anonymous subscribers are refused. No cors_origins: same origin.
+            MERCURE_EXTRA_DIRECTIVES: |
+                resource_identifier ${MERCURE_PUBLIC_URL:?set MERCURE_PUBLIC_URL in .env}
+            # Trust Traefik's X-Forwarded-Proto, so the hub sees https and the token's audience matches.
+            GLOBAL_OPTIONS: |
+                servers {
+                    trusted_proxies static private_ranges
+                }
+        # traefik: browsers reach it through the frontend domain. internal: app and worker publish to it.
+        networks: [ traefik, internal ]
+        volumes:
+            - mercure_data:/data
+            - mercure_config:/config
+        labels:
+            - traefik.enable=true
+            - traefik.docker.network=${TRAEFIK_NETWORK:-proxy}
+            - traefik.http.services.watchdeck-mercure.loadbalancer.server.port=80
+
 networks:
     traefik:
         name: ${TRAEFIK_NETWORK:-proxy}
@@ -71,3 +99,5 @@ networks:
 
 volumes:
     redis_data:
+    mercure_data:
+    mercure_config:

@@ -5,19 +5,25 @@ declare(strict_types=1);
 namespace App\Logs\Controller;
 
 use App\Catalog\Entity\Service;
-use App\Logs\Dto\AddedLogSourceResponse;
-use App\Logs\Dto\AddLogSourceRequest;
-use App\Logs\Dto\LogLineResponse;
-use App\Logs\Dto\LogSourceResponse;
+use App\Logs\Controller\Query\LogLinesQuery;
+use App\Logs\Controller\Request\AddLogSourceRequest;
+use App\Logs\Controller\Response\AddedLogSourceResponse;
+use App\Logs\Controller\Response\LogLineResponse;
+use App\Logs\Controller\Response\LogSourceResponse;
+use App\Logs\Entity\LogSource;
 use App\Logs\LogSourceCreator;
+use App\Logs\LogTopic;
 use App\Logs\Repository\LogLineRepository;
 use App\Logs\Repository\LogSourceRepository;
 use App\Logs\Vector\VectorConfigGenerator;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
-use Symfony\Component\HttpKernel\Attribute\MapQueryParameter;
+use Symfony\Component\HttpKernel\Attribute\MapQueryString;
 use Symfony\Component\HttpKernel\Attribute\MapRequestPayload;
+use Symfony\Component\Mercure\Authorization;
+use Symfony\Component\Mercure\Discovery;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Routing\Requirement\Requirement;
 
@@ -30,15 +36,25 @@ final class LogSourceController extends AbstractController
         return $this->json(array_map(LogSourceResponse::fromEntity(...), $sources->findOfService($service)));
     }
 
-    /** The newest lines of all the service's containers, oldest first. */
-    #[Route('/services/{id:service}/logs', name: 'logs', requirements: ['id' => Requirement::UUID], methods: ['GET'])]
-    public function logs(
-        Service $service,
+    /**
+     * The newest lines of one container, oldest first; "before" pages back to older ones.
+     * Also lets the browser subscribe to the container's new lines: the cookie grants its Mercure topic
+     * and the Link header names the hub.
+     */
+    #[Route('/log-sources/{id:source}/logs', name: 'source_logs', requirements: ['id' => Requirement::UUID], methods: ['GET'])]
+    public function sourceLogs(
+        LogSource $source,
+        Request $request,
         LogLineRepository $lines,
-        #[MapQueryParameter(options: ['min_range' => 1, 'max_range' => 1000], validationFailedStatusCode: Response::HTTP_UNPROCESSABLE_ENTITY)]
-        int $limit = 500,
+        Authorization $authorization,
+        Discovery $discovery,
+        #[MapQueryString(validationFailedStatusCode: Response::HTTP_UNPROCESSABLE_ENTITY)]
+        LogLinesQuery $query = new LogLinesQuery(),
     ): JsonResponse {
-        return $this->json(array_map(LogLineResponse::fromEntity(...), $lines->findLatestOfService($service, $limit)));
+        $authorization->setCookie($request, [LogTopic::of($source)]);
+        $discovery->addLink($request);
+
+        return $this->json(array_map(LogLineResponse::fromEntity(...), $lines->findLatestOfSource($source, $query)));
     }
 
     /** "Add logs" on a service: returns the Vector config file, with the source's token, to put on the container's server. */

@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace App\Logs\Dto;
+namespace App\Logs\Controller\Request;
 
 use Symfony\Component\Validator\Constraints as Assert;
 

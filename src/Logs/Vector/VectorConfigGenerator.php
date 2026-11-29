@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace App\Logs\Vector;
 
-use App\Logs\Dto\VectorConfigResponse;
+use App\Logs\Controller\Response\VectorConfigResponse;
 use App\Logs\Entity\LogSource;
 use App\Logs\Security\IngestToken;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;

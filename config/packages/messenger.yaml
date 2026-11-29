@@ -34,6 +34,7 @@ framework:
         routing:
             App\Shared\Bus\Sync\Command: sync
             App\Shared\Bus\Async\Command: async
+            Symfony\Component\Mercure\Update: async
 
 when@test:
     framework:

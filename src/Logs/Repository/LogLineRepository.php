@@ -4,8 +4,9 @@ declare(strict_types=1);
 
 namespace App\Logs\Repository;
 
-use App\Catalog\Entity\Service;
+use App\Logs\Controller\Query\LogLinesQuery;
 use App\Logs\Entity\LogLine;
+use App\Logs\Entity\LogSource;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\Persistence\ManagerRegistry;
 
@@ -23,50 +24,68 @@ class LogLineRepository extends ServiceEntityRepository
     }
 
     /**
-     * The newest lines of all the service's sources, oldest first, as a terminal shows them.
-     *
-     * @return list<LogLine>
-     */
-    public function findLatestOfService(Service $service, int $limit): array
-    {
-        /** @var list<LogLine> $lines */
-        $lines = $this->createQueryBuilder('l')
-            ->addSelect('s')
-            ->join('l.logSource', 's')
-            ->andWhere('s.service = :service')
-            ->setParameter('service', $service->getId(), 'uuid')
-            ->orderBy('l.loggedAt', 'DESC')
-            ->addOrderBy('l.id', 'DESC')
-            ->setMaxResults($limit)
-            ->getQuery()
-            ->getResult()
-        ;
-
-        return array_reverse($lines);
-    }
-
-    /**
      * Plain SQL because the ORM would throw on a duplicate event_hash and close the entity manager.
      *
      * @param list<array{log_source_id: string, docker_id: string, logged_at: string, stream: string, message: string, event_hash: string}> $rows
      *
-     * @return int rows inserted, duplicates excluded
+     * @return array<string, int> ids of the rows inserted, by event_hash; duplicates are left out
      */
-    public function insertIgnoringDuplicates(array $rows): int
+    public function insertIgnoringDuplicates(array $rows): array
     {
         $connection = $this->getEntityManager()->getConnection();
-        $inserted = 0;
+        $inserted = [];
 
         foreach (array_chunk($rows, self::ROWS_PER_INSERT) as $chunk) {
             $values = implode(', ', array_fill(0, \count($chunk), '(?, ?, ?, ?, ?, ?)'));
-            $inserted += (int) $connection->executeStatement(
+            $result = $connection->executeQuery(
                 "INSERT INTO log_lines (log_source_id, docker_id, logged_at, stream, message, event_hash)
                  VALUES {$values}
-                 ON CONFLICT (event_hash) DO NOTHING",
+                 ON CONFLICT (event_hash) DO NOTHING
+                 RETURNING event_hash, id",
                 array_merge(...array_map(array_values(...), $chunk)),
             );
+
+            foreach ($result->fetchAllKeyValue() as $hash => $id) {
+                $inserted[(string) $hash] = (int) $id;
+            }
         }
 
         return $inserted;
+    }
+
+    /**
+     * The newest lines of one source, oldest first. With "before", the lines older than that one,
+     * ordered like the list itself: by loggedAt, then id, as batches may arrive out of order.
+     *
+     * @return list<LogLine> empty when "before" is not a line of this source
+     */
+    public function findLatestOfSource(LogSource $logSource, LogLinesQuery $query): array
+    {
+        $qb = $this->createQueryBuilder('l')
+            ->andWhere('l.logSource = :source')
+            ->setParameter('source', $logSource->getId(), 'uuid')
+            ->orderBy('l.loggedAt', 'DESC')
+            ->addOrderBy('l.id', 'DESC')
+            ->setMaxResults($query->limit)
+        ;
+
+        if ($query->before !== null) {
+            $before = $this->findOneBy(['id' => $query->before, 'logSource' => $logSource]);
+            if ($before === null) {
+                return [];
+            }
+
+            $qb
+                ->andWhere('l.loggedAt < :at OR (l.loggedAt = :at AND l.id < :id)')
+                // Not Types::DATETIME_IMMUTABLE: it would format without microseconds and miss the cursor's own second.
+                ->setParameter('at', $before->getLoggedAt()->format('Y-m-d H:i:s.u'))
+                ->setParameter('id', $query->before)
+            ;
+        }
+
+        /** @var list<LogLine> $lines */
+        $lines = $qb->getQuery()->getResult();
+
+        return array_reverse($lines);
     }
 }

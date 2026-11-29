@@ -7,10 +7,12 @@ namespace App\Tests\Logs\Controller;
 use App\Catalog\Entity\Service;
 use App\Logs\Entity\LogLine;
 use App\Logs\Entity\LogSource;
+use App\Logs\LogTopic;
 use App\Logs\Repository\LogLineRepository;
 use App\Logs\Security\IngestToken;
 use App\Tests\ApiTestCase;
 use PHPUnit\Framework\Attributes\TestWith;
+use Symfony\Component\Mercure\HubInterface;
 use Symfony\Component\Uid\Uuid;
 use Symfony\Component\Yaml\Yaml;
 
@@ -153,11 +155,11 @@ final class LogSourceControllerTest extends ApiTestCase
         self::assertResponseStatusCodeSame(404);
     }
 
-    #[TestWith(['/log-sources'])]
-    #[TestWith(['/logs'])]
+    #[TestWith(['/api/services/01935e5c-0000-7000-8000-000000000000/log-sources'])]
+    #[TestWith(['/api/log-sources/01935e5c-0000-7000-8000-000000000000/logs'])]
     public function test_reading_requires_authentication(string $path): void
     {
-        $this->client->request('GET', '/api/services/01935e5c-0000-7000-8000-000000000000'.$path);
+        $this->client->request('GET', $path);
 
         self::assertResponseStatusCodeSame(401);
     }
@@ -192,61 +194,143 @@ final class LogSourceControllerTest extends ApiTestCase
         ], $this->json());
     }
 
-    public function test_returns_newest_lines_of_all_service_containers_oldest_first(): void
+    public function test_returns_newest_lines_of_the_container_only_oldest_first(): void
     {
         $this->logIn();
         $shop = new Service(Uuid::v7(), 'shop');
-        $blog = new Service(Uuid::v7(), 'blog');
         $app = new LogSource(Uuid::v7(), $shop, 'shop-app', self::tokenHash());
         $worker = new LogSource(Uuid::v7(), $shop, 'shop-worker', self::tokenHash());
-        $other = new LogSource(Uuid::v7(), $blog, 'blog', self::tokenHash());
-        $this->persist($shop, $blog, $app, $worker, $other);
+        $this->persist($shop, $app, $worker);
         $this->insertLines(
             [$app, '10:00:01', 'stdout', 'oldest, cut by the limit'],
-            [$worker, '10:00:03', 'stderr', 'third'],
+            [$app, '10:00:03', 'stderr', 'third'],
             [$app, '10:00:02', 'stdout', 'second'],
-            [$other, '10:00:04', 'stdout', 'another service'],
+            // Newer and noisier, yet it takes no room from shop-app.
+            [$worker, '10:00:04', 'stdout', 'worker'],
+            [$worker, '10:00:06', 'stdout', 'worker again'],
             [$app, '10:00:05', 'stdout', 'newest'],
         );
 
-        $this->client->request('GET', "/api/services/{$shop->getId()->toRfc4122()}/logs?limit=3");
+        $this->client->request('GET', "/api/log-sources/{$app->getId()->toRfc4122()}/logs?limit=3");
 
         self::assertResponseIsSuccessful();
         $lines = $this->json();
         self::assertSame(
-            [['shop-app', 'stdout', 'second'], ['shop-worker', 'stderr', 'third'], ['shop-app', 'stdout', 'newest']],
+            [['shop-app', 'stdout', 'second'], ['shop-app', 'stderr', 'third'], ['shop-app', 'stdout', 'newest']],
             array_map(static fn (array $l) => [$l['container'], $l['stream'], $l['message']], $lines),
         );
         self::assertSame(['id', 'sourceId', 'container', 'loggedAt', 'stream', 'message'], array_keys($lines[0]));
-        self::assertSame(
-            [$app->getId()->toRfc4122(), $worker->getId()->toRfc4122()],
-            [$lines[0]['sourceId'], $lines[1]['sourceId']],
-        );
+        self::assertSame($app->getId()->toRfc4122(), $lines[0]['sourceId']);
         self::assertIsInt($lines[0]['id']);
         self::assertSame('2026-11-26T10:00:02+00:00', $lines[0]['loggedAt']);
     }
 
-    #[TestWith(['0'])]
-    #[TestWith(['1001'])]
-    #[TestWith(['many'])]
-    public function test_rejects_invalid_limit(string $limit): void
+    public function test_before_pages_back_to_older_lines(): void
     {
         $this->logIn();
-        $service = new Service(Uuid::v7(), 'shop');
-        $this->persist($service);
+        [$source] = $this->sourceOfShop();
+        $this->insertLines(
+            [$source, '10:00:01', 'stdout', 'one'],
+            [$source, '10:00:02', 'stdout', 'two'],
+            [$source, '10:00:03', 'stdout', 'three'],
+            [$source, '10:00:04', 'stdout', 'four'],
+        );
+        $this->client->request('GET', "/api/log-sources/{$source->getId()->toRfc4122()}/logs?limit=2");
+        $oldest = $this->json()[0];
+        self::assertSame('three', $oldest['message']);
 
-        $this->client->request('GET', "/api/services/{$service->getId()->toRfc4122()}/logs?limit={$limit}");
+        $this->client->request('GET', "/api/log-sources/{$source->getId()->toRfc4122()}/logs?limit=2&before={$oldest['id']}");
+
+        self::assertResponseIsSuccessful();
+        self::assertSame(['one', 'two'], array_column($this->json(), 'message'));
+    }
+
+    public function test_before_keeps_lines_of_the_same_second(): void
+    {
+        $this->logIn();
+        [$source] = $this->sourceOfShop();
+        // Inserted out of order, as Vector's batches may come: ids and times disagree.
+        $this->insertLines(
+            [$source, '10:00:00.300000', 'stdout', 'c'],
+            [$source, '10:00:00.100000', 'stdout', 'a'],
+            [$source, '10:00:00.200000', 'stdout', 'b'],
+        );
+        $this->client->request('GET', "/api/log-sources/{$source->getId()->toRfc4122()}/logs?limit=1");
+        $newest = $this->json()[0];
+        self::assertSame('c', $newest['message']);
+
+        $this->client->request('GET', "/api/log-sources/{$source->getId()->toRfc4122()}/logs?before={$newest['id']}");
+
+        self::assertSame(['a', 'b'], array_column($this->json(), 'message'));
+    }
+
+    public function test_before_a_line_of_another_source_returns_nothing(): void
+    {
+        $this->logIn();
+        [$source, $service] = $this->sourceOfShop();
+        $other = new LogSource(Uuid::v7(), $service, 'shop-db', self::tokenHash());
+        $this->persist($other);
+        $this->insertLines([$source, '10:00:01', 'stdout', 'mine'], [$other, '10:00:02', 'stdout', 'not mine']);
+        $this->client->request('GET', "/api/log-sources/{$other->getId()->toRfc4122()}/logs");
+        $otherId = $this->json()[0]['id'];
+
+        $this->client->request('GET', "/api/log-sources/{$source->getId()->toRfc4122()}/logs?before={$otherId}");
+
+        self::assertResponseIsSuccessful();
+        self::assertSame([], $this->json());
+    }
+
+    public function test_grants_the_mercure_topic_of_the_container_and_names_the_hub(): void
+    {
+        $this->logIn();
+        [$source] = $this->sourceOfShop();
+
+        $this->client->request('GET', "/api/log-sources/{$source->getId()->toRfc4122()}/logs");
+
+        self::assertResponseIsSuccessful();
+        $cookie = $this->client->getResponse()->headers->getCookies()[0] ?? null;
+        self::assertSame(self::getContainer()->get(HubInterface::class)->getCookieName(), $cookie?->getName());
+        self::assertTrue($cookie->isHttpOnly());
+        $claims = json_decode(base64_decode(strtr(explode('.', (string) $cookie->getValue())[1], '-_', '+/'), true), true, flags: \JSON_THROW_ON_ERROR);
+        self::assertSame(
+            [['type' => 'https://mercure.rocks/authorization-detail', 'actions' => ['subscribe'], 'topics' => [['match' => LogTopic::of($source)]]]],
+            $claims['authorization_details'],
+        );
+        self::assertStringContainsString('<http://localhost/.well-known/mercure>; rel="mercure"', (string) $this->client->getResponse()->headers->get('Link'));
+    }
+
+    #[TestWith(['limit=0'])]
+    #[TestWith(['limit=1001'])]
+    #[TestWith(['limit=many'])]
+    #[TestWith(['before=0'])]
+    #[TestWith(['before=last'])]
+    public function test_rejects_invalid_query(string $query): void
+    {
+        $this->logIn();
+        [$source] = $this->sourceOfShop();
+
+        $this->client->request('GET', "/api/log-sources/{$source->getId()->toRfc4122()}/logs?{$query}");
 
         self::assertResponseStatusCodeSame(422);
     }
 
-    public function test_logs_of_unknown_service_are_not_found(): void
+    public function test_logs_of_unknown_source_are_not_found(): void
     {
         $this->logIn();
 
-        $this->client->request('GET', '/api/services/01935e5c-0000-7000-8000-000000000000/logs');
+        $this->client->request('GET', '/api/log-sources/01935e5c-0000-7000-8000-000000000000/logs');
 
         self::assertResponseStatusCodeSame(404);
+    }
+
+    /** @return array{LogSource, Service} */
+    private function sourceOfShop(): array
+    {
+        $service = new Service(Uuid::v7(), 'shop');
+        $source = new LogSource(Uuid::v7(), $service, 'shop', self::tokenHash());
+        $this->persist($service, $source);
+
+        return [$source, $service];
     }
 
     private static function tokenHash(): string
