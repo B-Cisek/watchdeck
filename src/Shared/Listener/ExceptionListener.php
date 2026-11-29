@@ -169,6 +169,10 @@ final readonly class ExceptionListener
         return new JsonResponse($data, 500);
     }
 
+
+    /**
+     * @param array<string, mixed> $data
+     */
     private function addStackTraceToResponse(array &$data, \Throwable $exception): void
     {
         if ($this->isDebug()) {
