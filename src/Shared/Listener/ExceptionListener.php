@@ -169,7 +169,6 @@ final readonly class ExceptionListener
         return new JsonResponse($data, 500);
     }
 
-
     /**
      * @param array<string, mixed> $data
      */
