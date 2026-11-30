@@ -52,7 +52,6 @@ security:
     access_control:
         - { path: ^/health$,             roles: PUBLIC_ACCESS }
         - { path: ^/api/(login|logout)$, roles: PUBLIC_ACCESS }
-        - { path: ^/api/?$,              roles: PUBLIC_ACCESS }
         - { path: ^/api/ingest/,         roles: ROLE_INGEST }
         - { path: ^/api/,                roles: IS_AUTHENTICATED_REMEMBERED }
 
