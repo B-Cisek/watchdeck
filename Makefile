@@ -1,4 +1,4 @@
-.PHONY: phpstan fix up down test
+.PHONY: phpstan fix up down test serve
 
 .DEFAULT_GOAL := help
 
@@ -10,6 +10,7 @@ help:
 	@echo "  make up       		- Spin up database"
 	@echo "  make down       	- Down database"
 	@echo "  make test       	- Run tests"
+	@echo "  make serve       	- Spin up application"
 
 ## phpstan: Run PHPStan static analysis
 phpstan:
@@ -24,5 +25,6 @@ down:
 	podman compose down
 test:
 	vendor/bin/phpunit
-
+serve:
+	symfony serve --listen-ip=0.0.0.0 --port=8000
 

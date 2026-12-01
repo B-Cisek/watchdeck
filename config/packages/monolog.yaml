@@ -1,15 +1,21 @@
 monolog:
     channels: # To see all channels, run bin/console debug:autowiring logger
         - deprecation # Deprecations are logged in the dedicated "deprecation" channel when it exists
+        - ingest
 
 when@dev:
     monolog:
         handlers:
+            ingest:
+                type: stream
+                path: "%kernel.logs_dir%/ingest.log"
+                level: debug
+                channels: ["ingest"]
             main:
                 type: stream
                 path: "%kernel.logs_dir%/%kernel.environment%.log"
                 level: debug
-                channels: ["!event"]
+                channels: ["!event", "!ingest"]
             console:
                 type: console
                 process_psr_3_messages: false

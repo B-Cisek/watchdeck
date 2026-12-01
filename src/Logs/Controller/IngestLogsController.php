@@ -8,7 +8,9 @@ use App\Logs\LogIngestor;
 use App\Logs\Security\IngestClient;
 use App\Logs\Vector\VectorPayloadParser;
 use Doctrine\DBAL\Exception\ConnectionException;
+use Psr\Log\LoggerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
+use Symfony\Component\DependencyInjection\Attribute\Target;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpKernel\Exception\ServiceUnavailableHttpException;
@@ -29,7 +31,14 @@ final class IngestLogsController extends AbstractController
         Request $request,
         VectorPayloadParser $parser,
         LogIngestor $ingestor,
+        #[Target('ingest')]
+        LoggerInterface $logger
     ): JsonResponse {
+        $logger->debug('Logs batch', [
+            'source' => $client->source->getId()->toRfc4122(),
+            'body' => $request->getContent(),
+        ]);
+
         $events = $parser->parse($request->getContent());
 
         try {
