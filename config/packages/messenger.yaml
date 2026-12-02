@@ -1,7 +1,14 @@
 framework:
     messenger:
-        default_bus:  command.sync.bus
+        # Gets what is dispatched without a bus name: scheduler messages (e.g. app:checks:run),
+        # mail, Mercure updates. No doctrine_transaction, so a checks run does not hold one
+        # transaction open across all its HTTP requests: each check commits on its own.
+        default_bus: default.bus
         buses:
+            default.bus:
+                middleware:
+                    - doctrine_ping_connection
+                    - doctrine_close_connection
             command.sync.bus:
                 middleware:
                     - validation
@@ -10,6 +17,13 @@ framework:
             command.async.bus:
                 middleware:
                     - validation
+                    - doctrine_close_connection
+                    - doctrine_transaction
+            event.bus:
+                default_middleware:
+                    enabled: true
+                    allow_no_handlers: true
+                middleware:
                     - doctrine_close_connection
                     - doctrine_transaction
         serializer:
@@ -34,6 +48,8 @@ framework:
         routing:
             App\Shared\Bus\Sync\Command: sync
             App\Shared\Bus\Async\Command: async
+            App\Shared\Bus\Sync\Event: sync
+            App\Shared\Bus\Async\Event: async
             Symfony\Component\Mercure\Update: async
 
 when@test:
