@@ -2,3 +2,7 @@ workers:
     messenger:
         cmd: ['symfony', 'console', 'messenger:consume', 'scheduler_default', 'async', '--time-limit=3600']
         watch: ['config', 'src']
+    # Runs the checks the scheduler queues (RunCheck) on the "checks" transport.
+    checks:
+        cmd: ['symfony', 'console', 'messenger:consume', 'checks', '--time-limit=3600']
+        watch: ['config', 'src']

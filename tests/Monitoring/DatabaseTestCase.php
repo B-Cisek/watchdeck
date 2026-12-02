@@ -10,6 +10,10 @@ use App\Monitoring\Enum\CheckType;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
 use Symfony\Component\HttpClient\MockHttpClient;
+use Symfony\Component\Messenger\Envelope;
+use Symfony\Component\Messenger\RoutableMessageBus;
+use Symfony\Component\Messenger\Stamp\ReceivedStamp;
+use Symfony\Component\Messenger\Transport\InMemory\InMemoryTransport;
 use Symfony\Component\Uid\Uuid;
 
 /**
@@ -52,5 +56,33 @@ abstract class DatabaseTestCase extends KernelTestCase
         $this->entityManager->flush();
 
         return $check;
+    }
+
+    protected function transport(string $name): InMemoryTransport
+    {
+        $transport = self::getContainer()->get('messenger.transport.'.$name);
+        self::assertInstanceOf(InMemoryTransport::class, $transport);
+
+        return $transport;
+    }
+
+    /** Handles what waits on the transport the way `messenger:consume <name>` would. */
+    protected function consume(string $name): void
+    {
+        $transport = $this->transport($name);
+        $bus = self::getContainer()->get('messenger.routable_message_bus');
+        self::assertInstanceOf(RoutableMessageBus::class, $bus);
+
+        foreach ($transport->get() as $envelope) {
+            $bus->dispatch($envelope->with(new ReceivedStamp($name)));
+            $transport->ack($envelope);
+        }
+    }
+
+    /** Handles a message as if a worker had received it, without sending it anywhere first. */
+    protected function handleReceived(object $message, string $transport): void
+    {
+        $bus = self::getContainer()->get('default.bus');
+        $bus->dispatch(new Envelope($message, [new ReceivedStamp($transport)]));
     }
 }

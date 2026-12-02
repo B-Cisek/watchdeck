@@ -1,8 +1,5 @@
 framework:
     messenger:
-        # Gets what is dispatched without a bus name: scheduler messages (e.g. app:checks:run),
-        # mail, Mercure updates. No doctrine_transaction, so a checks run does not hold one
-        # transaction open across all its HTTP requests: each check commits on its own.
         default_bus: default.bus
         buses:
             default.bus:
@@ -40,6 +37,13 @@ framework:
                     max_retries: 3
                     delay: 1000
                     multiplier: 2
+            checks:
+                dsn: '%env(MESSENGER_TRANSPORT_DSN)%'
+                options:
+                    stream: 'checks'
+                # A down target is a result, not an error. A retry would only run an outdated check.
+                retry_strategy:
+                    max_retries: 0
             failed:
                 dsn: '%env(MESSENGER_TRANSPORT_DSN)%'
                 options:
@@ -51,10 +55,12 @@ framework:
             App\Shared\Bus\Sync\Event: sync
             App\Shared\Bus\Async\Event: async
             Symfony\Component\Mercure\Update: async
+            App\Monitoring\Message\RunCheck: checks
 
 when@test:
     framework:
         messenger:
             transports:
                 async: 'in-memory://'
+                checks: 'in-memory://'
                 failed: 'in-memory://'

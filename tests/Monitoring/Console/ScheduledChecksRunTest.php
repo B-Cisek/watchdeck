@@ -6,13 +6,13 @@ namespace App\Tests\Monitoring\Console;
 
 use App\Monitoring\Event\CheckExecuted;
 use App\Monitoring\Event\CheckStatusChanged;
+use App\Monitoring\Message\RunCheck;
 use App\Tests\Monitoring\DatabaseTestCase;
 use Symfony\Component\Console\Messenger\RunCommandMessage;
 use Symfony\Component\HttpClient\MockHttpClient;
 use Symfony\Component\HttpClient\Response\MockResponse;
 use Symfony\Component\Messenger\Envelope;
 use Symfony\Component\Messenger\RoutableMessageBus;
-use Symfony\Component\Messenger\Transport\InMemory\InMemoryTransport;
 
 /**
  * app:checks:run as the scheduler worker runs it: a RunCommandMessage without a bus name,
@@ -24,52 +24,42 @@ use Symfony\Component\Messenger\Transport\InMemory\InMemoryTransport;
  */
 final class ScheduledChecksRunTest extends DatabaseTestCase
 {
-    public function test_events_of_a_check_are_sent_before_the_next_check_runs(): void
+    public function test_a_tick_queues_checks_on_the_checks_transport_only(): void
     {
-        $transport = self::getContainer()->get('messenger.transport.async');
-        self::assertInstanceOf(InMemoryTransport::class, $transport);
-        $sentWhenRequested = [];
-        $this->mockHttp(new MockHttpClient(static function () use ($transport, &$sentWhenRequested): MockResponse {
-            $sentWhenRequested[] = \count($transport->getSent());
-
-            return new MockResponse('ok');
-        }));
         $this->persistCheck(['url' => 'https://a.shop.com'], name: 'a');
         $this->persistCheck(['url' => 'https://b.shop.com'], name: 'b');
 
-        $this->runAsScheduler();
+        $this->tick();
 
-        // A first success sends CheckExecuted and CheckStatusChanged (pending -> up). The second
-        // check already sees both of the first one's: events do not wait for the whole run.
-        self::assertSame([0, 2], $sentWhenRequested);
-        self::assertSame(
-            [CheckExecuted::class, CheckStatusChanged::class, CheckExecuted::class, CheckStatusChanged::class],
-            array_map(static fn (Envelope $envelope): string => $envelope->getMessage()::class, $transport->getSent()),
-        );
+        self::assertSame([RunCheck::class, RunCheck::class], $this->sentTo('checks'));
+        self::assertSame([], $this->sentTo('async'));
     }
 
-    public function test_scheduler_messages_are_not_handled_in_one_database_transaction(): void
+    public function test_checks_worker_runs_the_check_and_queues_its_events_on_async(): void
     {
+        $this->mockHttp(new MockHttpClient(new MockResponse('ok')));
         $this->persistCheck(['url' => 'https://a.shop.com']);
-        $connection = $this->entityManager->getConnection();
-        // The test itself runs in a transaction; a bus that opens its own would nest one more.
-        $levelOutside = $connection->getTransactionNestingLevel();
-        $levelsDuringRun = [];
-        $this->mockHttp(new MockHttpClient(static function () use ($connection, &$levelsDuringRun): MockResponse {
-            $levelsDuringRun[] = $connection->getTransactionNestingLevel();
 
-            return new MockResponse('ok');
-        }));
+        $this->tick();
+        $this->consume('checks');
 
-        $this->runAsScheduler();
-
-        self::assertSame([$levelOutside], $levelsDuringRun);
+        // A first success: pending -> up.
+        self::assertSame([CheckExecuted::class, CheckStatusChanged::class], $this->sentTo('async'));
     }
 
-    private function runAsScheduler(): void
+    private function tick(): void
     {
         $bus = self::getContainer()->get('messenger.routable_message_bus');
         self::assertInstanceOf(RoutableMessageBus::class, $bus);
         $bus->dispatch(new Envelope(new RunCommandMessage('app:checks:run')));
+    }
+
+    /** @return list<class-string> */
+    private function sentTo(string $transport): array
+    {
+        return array_map(
+            static fn (Envelope $envelope): string => $envelope->getMessage()::class,
+            $this->transport($transport)->getSent(),
+        );
     }
 }

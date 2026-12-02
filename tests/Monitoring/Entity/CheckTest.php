@@ -150,4 +150,15 @@ final class CheckTest extends TestCase
         self::assertEquals(new \DateTimeImmutable('2026-11-25 12:00:00'), $check->getLastCheckedAt());
         self::assertEquals(new \DateTimeImmutable('2026-11-25 12:05:00'), $check->getNextCheckAt());
     }
+
+    public function test_claim_moves_the_next_check_one_interval_ahead_and_keeps_the_state(): void
+    {
+        $check = CheckFactory::create([], intervalSeconds: 300);
+
+        $check->claim(new \DateTimeImmutable('2026-11-25 12:00:00'));
+
+        self::assertEquals(new \DateTimeImmutable('2026-11-25 12:05:00'), $check->getNextCheckAt());
+        self::assertSame(CheckStatus::PENDING, $check->getStatus());
+        self::assertNull($check->getLastCheckedAt());
+    }
 }

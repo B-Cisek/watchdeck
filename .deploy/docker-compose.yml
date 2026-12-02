@@ -28,6 +28,7 @@ services:
             - traefik.http.routers.watchdeck.middlewares=watchdeck-compress
             - traefik.http.services.watchdeck.loadbalancer.server.port=8080
 
+    # Scheduler + events. Exactly one: a second scheduler would tick twice. container_name keeps it at one.
     worker:
         <<: *app
         container_name: watchdeck-worker
@@ -40,6 +41,25 @@ services:
         stop_grace_period: 30s
         # The base image's HEALTHCHECK curls nginx, which does not run here. If the
         # consumer (PID 1) dies the container exits and the restart policy brings it back.
+        healthcheck:
+            disable: true
+
+    # Runs the checks the scheduler queues (RunCheck), one per worker at a time. Any number of them:
+    # no container_name, so CHECKS_WORKERS replicas can run. They share the lock store (LOCK_DSN),
+    # so two never run one check at once.
+    worker-checks:
+        <<: *app
+        networks: [db, internal]
+        depends_on:
+            redis:
+                condition: service_healthy
+        command: ["php", "bin/console", "messenger:consume", "checks", "--time-limit=3600", "--memory-limit=128M"]
+        deploy:
+            replicas: ${CHECKS_WORKERS:-2}
+        stop_signal: SIGTERM
+        # On SIGTERM the worker finishes its current check first. A check may take up to 60 s
+        # (timeoutSeconds max in CreateCheck / UpdateCheck), plus a moment to store the result.
+        stop_grace_period: 75s
         healthcheck:
             disable: true
 

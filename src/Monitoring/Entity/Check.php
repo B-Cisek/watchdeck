@@ -105,6 +105,15 @@ class Check
         return $this->enabled;
     }
 
+    /**
+     * Taken by the scheduler when it queues the check: moving the next run one interval ahead keeps
+     * the next tick from queueing it again while the message waits. record() sets the real one.
+     */
+    public function claim(\DateTimeImmutable $now): void
+    {
+        $this->nextCheckAt = $now->modify(sprintf('+%d seconds', $this->intervalSeconds));
+    }
+
     public function record(CheckOutcome $outcome, \DateTimeImmutable $checkedAt): void
     {
         $this->lastCheckedAt = $checkedAt;
