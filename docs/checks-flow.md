@@ -29,7 +29,7 @@ Wszystkie są w `config/packages/messenger.yaml`. Każdy transport to osobny Red
 |-----------|------------------|------------|-------|
 | `scheduler_default` | `RunCommandMessage('app:checks:run')` co 10 s | Scheduler (`#[AsPeriodicTask]`) | — |
 | `checks` | `RunCheck` (jedna wiadomość = jeden check) | `ChecksRunCommand` | **0**: padnięty cel to wynik, nie błąd |
-| `async` | `CheckExecuted`, `CheckStatusChanged`, docelowo `SendToChannel` | `CheckExecutor`, `SendNotification` | 3x, backoff 1 s × 2 |
+| `async` | `CheckExecuted`, `CheckStatusChanged`, `SendToChannel` | `CheckExecutor`, `AlertSender` | 3x, backoff 1 s × 2 |
 | `failed` | wiadomości z `async`, którym skończyły się retry | Messenger | — |
 
 ## Przebieg krok po kroku
@@ -59,10 +59,11 @@ Wszystkie są w `config/packages/messenger.yaml`. Każdy transport to osobny Red
               └─ CheckStatusChanged (gdy status się zmienił)  ──► [async]
 
 [async]
-  CheckExecuted        → (brak handlera)
-  CheckStatusChanged   → SendNotification (TODO)
-                           └─ docelowo SendToChannel per kanał  ──► [async]
-                                └─ SendToChannelHandler → NotificationDispatcher → email / discord
+  CheckExecuted        → EvaluateCheckRules (reguły powiadomień checka)
+                           └─ reguła spełniona → AlertSender
+                                └─ SendToChannel per kanał reguły  ──► [async]
+                                     └─ SendToChannelHandler → NotificationDispatcher → email / discord
+  CheckStatusChanged   → (brak handlera)
 ```
 
 ```mermaid
@@ -232,12 +233,22 @@ Oba eventy implementują `App\Shared\Bus\Async\Event`, więc idą przez `event.b
 
 | Event | Kiedy | Handler |
 |-------|-------|---------|
-| `CheckExecuted` | po każdym wykonaniu | brak |
-| `CheckStatusChanged` | gdy status się zmienił, np. pierwszy sukces `PENDING → UP` | `SendNotification` (**TODO**) |
+| `CheckExecuted` | po każdym wykonaniu | `EvaluateCheckRules` |
+| `CheckStatusChanged` | gdy status się zmienił, np. pierwszy sukces `PENDING → UP` | brak |
 
-Docelowo `SendNotification` wyśle `SendToChannel` (async command, transport `async`) dla każdego
-włączonego `NotificationChannel`. `SendToChannelHandler` zbuduje config kanału i przez
-`NotificationDispatcher` wybierze sender (`email` / `discord`). Jedna komenda obsługuje jeden
+Powiadomienia wysyłają **reguły** (`src/Alerting/`, szczegóły w [alerting.md](alerting.md)), a nie sama zmiana statusu. `EvaluateCheckRules`
+bierze włączone reguły checka (`AlertRule` ze scope `check`). Pomija te w cooldownie, a resztę
+sprawdza evaluatorem swojego triggera:
+
+| Trigger | Wysyła, gdy | Config |
+|---------|-------------|--------|
+| `check_failed` | porażka i `consecutiveFailures == failures`: jeden alert na serię porażek | `failures` (domyślnie 3) |
+| `check_recovered` | sukces i `previousConsecutiveFailures >= afterFailures` | `afterFailures` (domyślnie 1) |
+
+Oba liczniki niesie `CheckExecuted`, więc reguły checków nie mają własnego licznika.
+`AlertSender` ustawia regule `lastFiredAt` (cooldown) i wysyła `SendToChannel` (async command,
+transport `async`) dla każdego jej kanału. `SendToChannelHandler` zbuduje config kanału i przez
+`NotificationDispatcher` wybierze sender (`email` / `discord`). Wyłączony kanał pomija. Jedna komenda obsługuje jeden
 kanał, więc retry dotyczy tylko kanału, który się wysypał. Zły config kanału daje
 `UnrecoverableMessageHandlingException` i wiadomość idzie od razu do `failed`.
 
@@ -280,7 +291,7 @@ a zator w powiadomieniach nie blokuje checków.
 | `src/Monitoring/Entity/Check.php` | stan, `claim()`, `record()`, `nextCheckAt` |
 | `src/Monitoring/Entity/CheckResult.php` | historia wyników |
 | `src/Monitoring/Event/*` | `CheckExecuted`, `CheckStatusChanged` |
-| `src/Notification/EventListener/SendNotification.php` | odbiorca `CheckStatusChanged` (TODO) |
+| `src/Alerting/EventListener/EvaluateCheckRules.php` | odbiorca `CheckExecuted`: reguły powiadomień checka |
 | `config/packages/messenger.yaml` | busy, transporty (`checks`, `async`, `failed`), routing |
 
 Testy: `tests/Monitoring/Console/ChecksRunCommandTest.php` (kolejkowanie),
