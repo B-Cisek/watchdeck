@@ -7,9 +7,11 @@ namespace App\Logs;
 use App\Logs\Controller\Response\LogLineResponse;
 use App\Logs\Entity\LogSource;
 use App\Logs\Enum\LogStream;
+use App\Logs\Event\LogLinesIngested;
 use App\Logs\Repository\LogLineRepository;
 use App\Logs\Repository\LogSourceRepository;
 use App\Logs\Vector\VectorLogEvent;
+use App\Shared\Bus\Async\EventBus;
 use Doctrine\DBAL\Connection;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Mercure\Update;
@@ -26,6 +28,7 @@ final readonly class LogIngestor
         private LoggerInterface $logger,
         private MessageBusInterface $commandAsyncBus,
         private SerializerInterface $serializer,
+        private EventBus $eventBus,
     ) {}
 
     /**
@@ -82,8 +85,9 @@ final readonly class LogIngestor
             return $inserted;
         });
 
-        // After the commit: a rolled back batch must not show up in the browser.
+        // After the commit: a rolled back batch must not show up in the browser, nor reach the alert rules.
         $this->publish($source, $rows, $loggedAts, $inserted);
+        $this->announce($source, $inserted);
 
         return \count($inserted);
     }
@@ -123,6 +127,28 @@ final readonly class LogIngestor
         } catch (MessengerException $e) {
             // The lines are stored; the browser gets them on its next fetch.
             $this->logger->error('Could not queue the live update of log source {source}', [
+                'source' => $source->getId()->toRfc4122(),
+                'exception' => $e,
+            ]);
+        }
+    }
+
+    /**
+     * Only the lines stored now, so a batch Vector sends again is not counted twice by the alert rules.
+     *
+     * @param array<string, int> $inserted ids by event_hash
+     */
+    private function announce(LogSource $source, array $inserted): void
+    {
+        if ($inserted === []) {
+            return;
+        }
+
+        try {
+            $this->eventBus->dispatch(new LogLinesIngested($source->getId(), $source->getService()->getId(), array_values($inserted)));
+        } catch (MessengerException $e) {
+            // The lines are stored; only the alert rules miss this batch.
+            $this->logger->error('Could not queue the lines of log source {source} for the alert rules', [
                 'source' => $source->getId()->toRfc4122(),
                 'exception' => $e,
             ]);

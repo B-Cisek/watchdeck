@@ -88,4 +88,24 @@ class LogLineRepository extends ServiceEntityRepository
 
         return array_reverse($lines);
     }
+
+    /**
+     * @param list<int> $ids
+     *
+     * @return list<LogLine> by loggedAt, then id: the order they were logged in
+     */
+    public function findByIdsInLogOrder(array $ids): array
+    {
+        if ($ids === []) {
+            return [];
+        }
+
+        return array_values($this->createQueryBuilder('l')
+            ->andWhere('l.id IN (:ids)')
+            ->setParameter('ids', $ids)
+            ->orderBy('l.loggedAt', 'ASC')
+            ->addOrderBy('l.id', 'ASC')
+            ->getQuery()
+            ->getResult());
+    }
 }

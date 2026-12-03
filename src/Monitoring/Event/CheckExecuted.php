@@ -15,5 +15,10 @@ final readonly class CheckExecuted implements Event
         public bool $success,
         public ?int $durationMs,
         public \DateTimeImmutable $checkedAt,
+        /** After this run: 0 on a success. */
+        public int $consecutiveFailures,
+        /** Before this run, so a success can tell how long the check was failing. */
+        public int $previousConsecutiveFailures,
+        public ?string $error,
     ) {}
 }

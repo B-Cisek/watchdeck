@@ -8,6 +8,7 @@ use App\Catalog\Entity\Service;
 use App\Logs\Entity\LogLine;
 use App\Logs\Entity\LogSource;
 use App\Logs\Enum\LogStream;
+use App\Logs\Event\LogLinesIngested;
 use App\Logs\LogTopic;
 use App\Logs\Security\IngestToken;
 use App\Tests\ApiTestCase;
@@ -256,6 +257,31 @@ final class IngestLogsControllerTest extends ApiTestCase
         self::assertTrue($decoded->isPrivate());
     }
 
+    public function test_announces_the_stored_lines_to_the_alert_rules(): void
+    {
+        $this->send(self::event('one'), self::event('two', timestamp: '2026-11-26T10:00:01Z'));
+
+        $events = $this->ingestedEvents();
+        self::assertCount(1, $events);
+        self::assertTrue($this->source->getId()->equals($events[0]->logSourceId));
+        self::assertTrue($this->source->getService()->getId()->equals($events[0]->serviceId));
+        $lineIds = array_map(static fn (LogLine $line): ?int => $line->getId(), $this->lines());
+        self::assertEqualsCanonicalizing($lineIds, $events[0]->lineIds);
+    }
+
+    public function test_announces_only_the_lines_not_stored_before(): void
+    {
+        // The in-memory transport is reset with the services on every request, so each batch is checked on its own.
+        $this->send(self::event('one'));
+        $this->send(self::event('one'), self::event('two', timestamp: '2026-11-26T10:00:01Z'));
+        $events = $this->ingestedEvents();
+        self::assertCount(1, $events);
+        self::assertCount(1, $events[0]->lineIds);
+
+        $this->send(self::event('one'), self::event('two', timestamp: '2026-11-26T10:00:01Z'));
+        self::assertSame([], $this->ingestedEvents(), 'A batch sent again in full announces nothing.');
+    }
+
     private static function event(
         string $message,
         string $stream = 'stdout',
@@ -293,6 +319,18 @@ final class IngestLogsControllerTest extends ApiTestCase
         return array_values(array_filter(
             array_map(static fn (Envelope $e) => $e->getMessage(), $transport->getSent()),
             static fn (object $m) => $m instanceof Update,
+        ));
+    }
+
+    /** @return list<LogLinesIngested> */
+    private function ingestedEvents(): array
+    {
+        /** @var InMemoryTransport $transport */
+        $transport = self::getContainer()->get('messenger.transport.async');
+
+        return array_values(array_filter(
+            array_map(static fn (Envelope $e) => $e->getMessage(), $transport->getSent()),
+            static fn (object $m) => $m instanceof LogLinesIngested,
         ));
     }
 

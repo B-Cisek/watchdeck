@@ -30,6 +30,7 @@ final readonly class CheckExecutor
     public function execute(Check $check): CheckResult
     {
         $previous = $check->getStatus();
+        $previousFailures = $check->getConsecutiveFailures();
 
         /** @var CheckRunnerInterface $runner */
         $runner = $this->runners->get($check->getType()->value);
@@ -61,6 +62,9 @@ final readonly class CheckExecutor
             success: $outcome->success,
             durationMs: $outcome->durationMs,
             checkedAt: $checkedAt,
+            consecutiveFailures: $check->getConsecutiveFailures(),
+            previousConsecutiveFailures: $previousFailures,
+            error: $outcome->error,
         ));
 
         if ($previous !== $check->getStatus()) {
